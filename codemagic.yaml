@@ -115,13 +115,31 @@ workflows:
           print("Patched NowPlayingInfoCenterHandler.swift successfully.")
           PYEOF
 
-      - name: Apply Full Chinese UI Localization (App + CarPlay + Settings)
+      - name: Apply Full Chinese UI Localization (App + CarPlay + Menus + All Settings)
         script: |
           python3 - << 'PYEOF'
           from pathlib import Path
 
-          # 1. Swift 字符串替换（覆盖 App、CarPlay、设置子页、搜索页）
+          # 1. Swift 字符串替换
           swift_map = {
+              # 播放器选项菜单 & 歌曲操作菜单
+              '"Player Options"': '"播放器选项"',
+              '"Player Info"': '"播放器信息"',
+              '"Add Context Queue to Playlist"': '"将播放队列添加到歌单"',
+              '"Playback Rate"': '"播放速度"',
+              '"Sleep Timer"': '"定时关闭"',
+              '"Clear Player"': '"清空播放器"',
+              '"Delete Cache"': '"删除缓存"',
+              '"Add to Playlist"': '"添加到歌单"',
+              '"Rating: Not rated"': '"评分：未评分"',
+              '"Rating: "': '"评分："',
+              '"Not rated"': '"未评分"',
+              '"Unmark favorite"': '"取消收藏"',
+              '"Mark favorite"': '"收藏"',
+              '"Show Lyrics"': '"显示歌词"',
+              '"Show Artist"': '"查看歌手"',
+              '"Show Album"': '"查看专辑"',
+
               # CarPlay 顶栏与分区
               '"Continue Playing"': '"继续播放"',
               '"Play Random Songs"': '"随机播放歌曲"',
@@ -180,6 +198,17 @@ workflows:
               '"Music Player Lyrics Button"': '"播放器歌词按钮"',
               '"Display lyrics button in music player."': '"在播放器界面显示歌词按钮。"',
               '"Lyrics Smooth Scrolling"': '"歌词平滑滚动"',
+              '"Lyrics are smoothly scrolled to next line. Deactivating will result in jumping from line to line."': '"歌词平滑滚动到下一行。关闭后将逐行跳转。"',
+              '"Detailed Information"': '"详细信息"',
+              '"Display detailed information (bitrate, ID) and button \\"Copy ID to Clipboard\\"."': '"显示详细信息（比特率、ID）以及“复制 ID 到剪贴板”按钮。"',
+              '"Song Duration"': '"歌曲时长"',
+              '"Display song duration in table rows."': '"在列表中显示歌曲时长。"',
+              '"Album Duration"': '"专辑时长"',
+              '"Display album duration in table rows."': '"在列表中显示专辑时长。"',
+              '"Artist Duration"': '"歌手时长"',
+              '"Display artist duration in table rows."': '"在列表中显示歌手时长。"',
+              '"Disable Player Shuffle Button"': '"禁用播放器随机按钮"',
+              '"Player Shuffle Button is displayed but it can\'t be interacted with."': '"显示播放器随机按钮，但无法点击。"',
               '"Player, Stream & Scrobble"': '"播放、串流与记录"',
               '"Swipe"': '"滑动手势"',
               '"Artwork"': '"封面图片"',
@@ -190,7 +219,7 @@ workflows:
               '"Always"': '"始终"',
               '"When Charging"': '"充电时"',
 
-              # 设置 - 音乐库
+              # 设置 - 音乐库 & 缓存
               '"Podcast Episodes"': '"播客单集"',
               '"Initial Sync"': '"初始同步"',
               '"Completed"': '"已完成"',
@@ -199,6 +228,54 @@ workflows:
               '"Progress"': '"进度"',
               '"Auto Cache"': '"自动缓存"',
               '"AUTO CACHE"': '"自动缓存"',
+              '"Cache"': '"缓存"',
+              '"CACHE"': '"缓存"',
+              '"Cached Podcast Episodes"': '"已缓存播客单集"',
+              '"Complete Cache Size"': '"总缓存大小"',
+              '"Cache Size Limit"': '"缓存大小上限"',
+              '"No Limit (default)"': '"无限制（默认）"',
+              '"No Limit"': '"无限制"',
+              '"Download all songs in library"': '"下载音乐库中的所有歌曲"',
+              '"Delete downloaded Songs and Podcast Episodes"': '"删除已下载的歌曲和播客单集"',
+              '"Resync Library"': '"重新同步音乐库"',
+
+              # 设置 - 播放、串流与记录
+              '"Auto cache played Songs"': '"自动缓存已播放歌曲"',
+              '"Scrobble streamed Songs"': '"记录串流播放的歌曲"',
+              '"Enable to scrobble all streamed songs, even if the server already marks them as played."': '"开启后将记录所有串流播放的歌曲，即使服务器已将其标记为已播放。"',
+              '"Manual Playback"': '"手动播放"',
+              '"Enable to start playback only when the Play button is pressed."': '"开启后仅在点击播放按钮时才开始播放。"',
+              '"Max Bitrate for Streaming (WiFi)"': '"WiFi 串流最高比特率"',
+              '"Set the maximum streaming bitrate for WiFi"': '"设置 WiFi 下的最高串流比特率"',
+              '"Max Bitrate for Streaming (Cellular)"': '"蜂窝网络串流最高比特率"',
+              '"Set the maximum streaming bitrate for Cellular"': '"设置蜂窝网络下的最高串流比特率"',
+              '"Streaming Format (Transcoding)"': '"串流格式（转码）"',
+              '"Select a transcoding format for streaming. Transcoding is recommended for better compatibility."': '"选择串流转码格式。建议开启转码以获得更好的兼容性。"',
+              '"Cache Format (Transcoding)"': '"缓存格式（转码）"',
+              '"Select a transcoding format for cached songs. Changes will not apply to already downloaded songs; clear cache and redownload if needed. For \'raw\', Amperfy uses the Subsonic API\'s \'download\' action, which skips transcoding. Other formats use the \'stream\' action, which requires proper server configuration for transcoding."': '"选择缓存歌曲的转码格式。更改不会应用于已下载的歌曲；如需生效请清除缓存并重新下载。选择 raw 将跳过转码直接下载原文件，其他格式需要服务器支持转码。"',
+              '"mp3 (default)"': '"mp3（默认）"',
+
+              # 设置 - 滑动手势
+              '"Leading"': '"右滑操作"',
+              '"LEADING"': '"右滑操作"',
+              '"Trailing"': '"左滑操作"',
+              '"TRAILING"': '"左滑操作"',
+              '"Append to Context Queue"': '"添加到当前队列末尾"',
+              '"Insert in Context Queue"': '"插入到当前队列下一首"',
+              '"Append to User Queue"': '"添加到用户队列末尾"',
+              '"Insert in User Queue"': '"插入到用户队列下一首"',
+              '"Append to Podcast Queue"': '"添加到播客队列末尾"',
+              '"Insert in Podcast Queue"': '"插入到播客队列下一首"',
+              '"Download"': '"下载"',
+
+              # 设置 - 封面图片
+              '"Artworks"': '"封面总数"',
+              '"Not checked Artworks"': '"未检查的封面"',
+              '"Cached Artworks"': '"已缓存的封面"',
+              '"Download all artworks in library"': '"下载音乐库中的所有封面"',
+              '"Delete all downloaded artworks"': '"删除所有已下载的封面"',
+              '"Artwork Download Settings"': '"封面下载设置"',
+              '"Artwork Display Settings"': '"封面显示设置"',
 
               # 设置 - 服务器
               '"URL"': '"服务器地址"',
@@ -266,7 +343,7 @@ workflows:
           }
 
           swift_count = 0
-          for root in ["Amperfy", "AmperfyKit/Storage/LibraryDisplaySettings.swift"]:
+          for root in ["Amperfy", "AmperfyKit/Storage"]:
               p = Path(root)
               files = [p] if p.is_file() else list(p.rglob("*.swift"))
               for f in files:
