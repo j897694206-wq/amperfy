@@ -202,19 +202,21 @@ workflows:
               1
           )
 
-          # 2f. controllerDidChangeContent 监听 songsAllFetchController
-          did_change_anchor = 'if templates.contains(songsFavoriteSection),'
-          did_change_patch = '''if templates.contains(songsAllSection),
-                 let songsAllFetchController = songsAllFetchController,
-                 controller == songsAllFetchController.fetchResultsController {
-                songsAllSection
-                  .updateSections(
-                    [CPListSection(items: createSongItems(from: songsAllFetchController))]
-                  )
-              }
-              if templates.contains(songsFavoriteSection),'''
-          assert did_change_anchor in ccode, "CarPlay did_change_anchor not found"
-          ccode = ccode.replace(did_change_anchor, did_change_patch, 1)
+          # 2f. 精准在 controllerDidChangeContent 里监听 songsAllFetchController
+          did_change_pattern = r'if templates\.contains\(songsFavoriteSection\),\s*let songsFavoritesFetchController = songsFavoritesFetchController,\s*controller == songsFavoritesFetchController\.fetchResultsController \{'
+          did_change_replace = '''if templates.contains(songsAllSection),
+               let songsAllFetchController = songsAllFetchController,
+               controller == songsAllFetchController.fetchResultsController {
+              songsAllSection
+                .updateSections(
+                  [CPListSection(items: createSongItems(from: songsAllFetchController))]
+                )
+            }
+            if templates.contains(songsFavoriteSection),
+               let songsFavoritesFetchController = songsFavoritesFetchController,
+               controller == songsFavoritesFetchController.fetchResultsController {'''
+          ccode, n = re.subn(did_change_pattern, did_change_replace, ccode, count=1)
+          assert n == 1, "CarPlay did_change_pattern not found"
 
           # 2g. templateWillAppear 加载 songsAllSection
           appear_anchor = '} else if aTemplate == songsFavoriteSection {'
@@ -543,4 +545,34 @@ workflows:
       - name: Fake-Sign with Full CarPlay Entitlements and Package IPA
         script: |
           mkdir -p Payload
-          cp
+          cp -r build/Build/Products/Release-iphoneos/Amperfy.app Payload/
+
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Amperfy.app/Info.plist)
+          echo "Detected Bundle ID: $BUNDLE_ID"
+
+          find Payload/Amperfy.app -type d \( -name "*.framework" -o -name "*.appex" \) -print0 | xargs -0 -I {} codesign --force --sign - "{}"
+          find Payload/Amperfy.app -type f -name "*.dylib" -print0 | xargs -0 -I {} codesign --force --sign - "{}"
+
+          cat << EOF > trollstore.entitlements
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>application-identifier</key>
+            <string>U3R6D65S8W.${BUNDLE_ID}</string>
+            <key>com.apple.developer.carplay-audio</key>
+            <true/>
+            <key>com.apple.developer.playable-content</key>
+            <true/>
+            <key>com.apple.security.application-groups</key>
+            <array>
+              <string>group.${BUNDLE_ID}</string>
+            </array>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --sign - --entitlements trollstore.entitlements Payload/Amperfy.app
+          zip -r Amperfy-TrollStore.ipa Payload
+    artifacts:
+      - Amperfy-TrollStore.ipa
