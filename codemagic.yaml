@@ -118,23 +118,17 @@ workflows:
       - name: Patch CarPlay All Songs, Hide Podcasts/Radios, and Tap-to-Seek Lyrics
         script: |
           python3 - << 'PYEOF'
+          import re
           from pathlib import Path
 
           # 1. 手机端点击歌词跳转进度 (LyricsView.swift)
           lyrics_path = Path("Amperfy/Screens/View/Lyrics/LyricsView.swift")
           lcode = lyrics_path.read_text(encoding="utf-8")
-          l_anchor = """  public func tableView(
+          l_pattern = r'public func tableView\(\s*_ tableView: UITableView,\s*shouldHighlightRowAt indexPath: IndexPath\s*\)\s*-> Bool \{\s*false\s*\}'
+          l_replace = '''public func tableView(
             _ tableView: UITableView,
             shouldHighlightRowAt indexPath: IndexPath
-          )
-            -> Bool {
-            false
-          }"""
-          l_patch = """  public func tableView(
-            _ tableView: UITableView,
-            shouldHighlightRowAt indexPath: IndexPath
-          )
-            -> Bool {
+          ) -> Bool {
             true
           }
 
@@ -148,9 +142,10 @@ workflows:
             if targetSeconds.isFinite && targetSeconds >= 0 {
               (UIApplication.shared.delegate as? AppDelegate)?.player.seek(toSecond: targetSeconds)
             }
-          }"""
-          assert l_anchor in lcode, "LyricsView anchor not found"
-          lyrics_path.write_text(lcode.replace(l_anchor, l_patch, 1), encoding="utf-8")
+          }'''
+          lcode, n = re.subn(l_pattern, l_replace, lcode, count=1)
+          assert n == 1, "LyricsView pattern not found"
+          lyrics_path.write_text(lcode, encoding="utf-8")
           print("Patched LyricsView.swift for tap-to-seek.")
 
           # 2. CarPlay 新增全部歌曲 + 移除播客标签和电台分区 (CarPlaySceneDelegate.swift)
@@ -158,121 +153,78 @@ workflows:
           ccode = cp_path.read_text(encoding="utf-8")
 
           # 2a. 移除顶栏 podcastTab
-          tab_anchor = """    let bar = CPTabBarTemplate(templates: [
-            libraryTab,
-            cachedTab,
-            playlistTab,
-            podcastTab,
-          ].prefix(upToAsArray: CPTabBarTemplate.maximumTabCount))"""
-          tab_patch = """    let bar = CPTabBarTemplate(templates: [
-            libraryTab,
-            cachedTab,
-            playlistTab,
-          ].prefix(upToAsArray: CPTabBarTemplate.maximumTabCount))"""
-          assert tab_anchor in ccode, "CarPlay tab_anchor not found"
-          ccode = ccode.replace(tab_anchor, tab_patch, 1)
+          ccode, n = re.subn(r'\n[ \t]*podcastTab,', '', ccode, count=1)
+          assert n == 1, "CarPlay podcastTab not found"
 
           # 2b. 移除 Radio 分区
-          radio_anchor = """      appDelegate.storage.settings.libraryDisplaySettings.isVisible(libraryType: .radios) ?
-              CPListSection(items: [
-                createLibraryItem(text: "Channels", icon: UIImage.radio, sectionToDisplay: radioSection),
-              ], header: "Radio", sectionIndexTitle: nil)
-              : nil,"""
-          assert radio_anchor in ccode, "CarPlay radio_anchor not found"
-          ccode = ccode.replace(radio_anchor, "", 1)
+          ccode, n = re.subn(
+              r'appDelegate\.storage\.settings\.libraryDisplaySettings\.isVisible\(libraryType:\s*\.radios\)\s*\?[\s\S]*?:\s*nil,',
+              '',
+              ccode,
+              count=1
+          )
+          assert n == 1, "CarPlay radio section not found"
 
           # 2c. 在 Songs 分区加入「全部歌曲」
-          songs_anchor = """      CPListSection(items: [
-              createPlayRandomSongsItem(onlyCached: false),
-              createLibraryItem(
-                text: "Favorites",
-                icon: UIImage.heartFill,
-                sectionToDisplay: songsFavoriteSection
-              ),
-            ], header: "Songs", sectionIndexTitle: nil),"""
-          songs_patch = """      CPListSection(items: [
-              createPlayRandomSongsItem(onlyCached: false),
-              createLibraryItem(
-                text: "全部歌曲",
-                icon: UIImage.musicalNotes,
-                sectionToDisplay: songsAllSection
-              ),
-              createLibraryItem(
-                text: "Favorites",
-                icon: UIImage.heartFill,
-                sectionToDisplay: songsFavoriteSection
-              ),
-            ], header: "Songs", sectionIndexTitle: nil),"""
+          songs_anchor = 'createPlayRandomSongsItem(onlyCached: false),'
+          songs_patch = '''createPlayRandomSongsItem(onlyCached: false),
+                createLibraryItem(
+                  text: "全部歌曲",
+                  icon: UIImage.musicalNotes,
+                  sectionToDisplay: songsAllSection
+                ),'''
           assert songs_anchor in ccode, "CarPlay songs_anchor not found"
           ccode = ccode.replace(songs_anchor, songs_patch, 1)
 
           # 2d. 声明 songsAllSection
-          sec_anchor = """  lazy var songsFavoriteSection = {
-            let template = CPListTemplate(title: "Favorite Songs", sections: [
-              CPListSection(items: [CPListTemplateItem]()),
-            ])
-            return template
-          }()"""
-          sec_patch = sec_anchor + """
-
-          lazy var songsAllSection = {
+          sec_anchor = 'lazy var songsFavoriteSection = {'
+          sec_patch = '''lazy var songsAllSection = {
             let template = CPListTemplate(title: "全部歌曲", sections: [
               CPListSection(items: [CPListTemplateItem]()),
             ])
             return template
-          }()"""
+          }()
+
+          lazy var songsFavoriteSection = {'''
           assert sec_anchor in ccode, "CarPlay sec_anchor not found"
           ccode = ccode.replace(sec_anchor, sec_patch, 1)
 
           # 2e. 声明 songsAllFetchController 并在断开时释放
+          assert 'var songsFavoritesFetchController: SongsFetchedResultsController?' in ccode
           ccode = ccode.replace(
-              "var songsFavoritesFetchController: SongsFetchedResultsController?",
-              "var songsAllFetchController: SongsFetchedResultsController?\n  var songsFavoritesFetchController: SongsFetchedResultsController?",
+              'var songsFavoritesFetchController: SongsFetchedResultsController?',
+              'var songsAllFetchController: SongsFetchedResultsController?\n  var songsFavoritesFetchController: SongsFetchedResultsController?',
               1
           )
           ccode = ccode.replace(
-              "songsFavoritesFetchController = nil",
-              "songsAllFetchController = nil\n      songsFavoritesFetchController = nil",
+              'songsFavoritesFetchController = nil',
+              'songsAllFetchController = nil\n      songsFavoritesFetchController = nil',
               1
           )
 
           # 2f. controllerDidChangeContent 监听 songsAllFetchController
-          did_change_anchor = """      if templates.contains(songsFavoriteSection),
-               let songsFavoritesFetchController = songsFavoritesFetchController,
-               controller == songsFavoritesFetchController.fetchResultsController {
-              os_log("CarPlay: FetchedResults: songsFavoritesFetchController", log: self.log, type: .info)
-              songsFavoriteSection
-                .updateSections(
-                  [CPListSection(items: createSongItems(from: songsFavoritesFetchController))]
-                )
-            }"""
-          did_change_patch = did_change_anchor + """
-            if templates.contains(songsAllSection),
-               let songsAllFetchController = songsAllFetchController,
-               controller == songsAllFetchController.fetchResultsController {
-              songsAllSection
-                .updateSections(
-                  [CPListSection(items: createSongItems(from: songsAllFetchController))]
-                )
-            }"""
+          did_change_anchor = 'if templates.contains(songsFavoriteSection),'
+          did_change_patch = '''if templates.contains(songsAllSection),
+                 let songsAllFetchController = songsAllFetchController,
+                 controller == songsAllFetchController.fetchResultsController {
+                songsAllSection
+                  .updateSections(
+                    [CPListSection(items: createSongItems(from: songsAllFetchController))]
+                  )
+              }
+              if templates.contains(songsFavoriteSection),'''
           assert did_change_anchor in ccode, "CarPlay did_change_anchor not found"
           ccode = ccode.replace(did_change_anchor, did_change_patch, 1)
 
           # 2g. templateWillAppear 加载 songsAllSection
-          appear_anchor = """      } else if aTemplate == songsFavoriteSection {
-              os_log("CarPlay: templateWillAppear songsFavoriteSection", log: self.log, type: .info)
-              if songsFavoritesFetchController == nil { createSongsFavoritesFetchController() }
-              songsFavoriteSection
-                .updateSections(
-                  [CPListSection(items: createSongItems(from: songsFavoritesFetchController))]
-                )"""
-          appear_patch = appear_anchor + """
-            } else if aTemplate == songsAllSection {
-              if songsAllFetchController == nil { createSongsAllFetchController() }
-              songsAllSection
-                .updateSections(
-                  [CPListSection(items: createSongItems(from: songsAllFetchController))]
-                )"""
+          appear_anchor = '} else if aTemplate == songsFavoriteSection {'
+          appear_patch = '''} else if aTemplate == songsAllSection {
+                if songsAllFetchController == nil { createSongsAllFetchController() }
+                songsAllSection
+                  .updateSections(
+                    [CPListSection(items: createSongItems(from: songsAllFetchController))]
+                  )
+              } else if aTemplate == songsFavoriteSection {'''
           assert appear_anchor in ccode, "CarPlay appear_anchor not found"
           ccode = ccode.replace(appear_anchor, appear_patch, 1)
 
@@ -282,8 +234,8 @@ workflows:
           # 3. CarPlayFetchControllerExtension.swift 新增 createSongsAllFetchController
           fc_path = next(Path("Amperfy").rglob("CarPlayFetchControllerExtension.swift"))
           fcode = fc_path.read_text(encoding="utf-8")
-          fc_anchor = "  func createSongsFavoritesFetchController() {"
-          fc_patch = """  func createSongsAllFetchController() {
+          fc_anchor = 'func createSongsFavoritesFetchController() {'
+          fc_patch = '''func createSongsAllFetchController() {
             songsAllFetchController = SongsFetchedResultsController(
               coreDataCompanion: appDelegate.storage.main,
               sortType: appDelegate.storage.settings.songsSortSetting,
@@ -297,7 +249,7 @@ workflows:
             )
           }
 
-          """ + fc_anchor
+          func createSongsFavoritesFetchController() {'''
           assert fc_anchor in fcode, "CarPlayFetchControllerExtension anchor not found"
           fc_path.write_text(fcode.replace(fc_anchor, fc_patch, 1), encoding="utf-8")
           print("Patched CarPlayFetchControllerExtension.swift successfully.")
@@ -306,7 +258,8 @@ workflows:
           lds_path = Path("AmperfyKit/Storage/LibraryDisplaySettings.swift")
           if lds_path.exists():
               ldscode = lds_path.read_text(encoding="utf-8")
-              ldscode = ldscode.replace("      .podcasts,\n", "").replace("      .radios,\n", "")
+              ldscode = re.sub(r'\n[ \t]*\.podcasts,', '', ldscode)
+              ldscode = re.sub(r'\n[ \t]*\.radios,', '', ldscode)
               lds_path.write_text(ldscode, encoding="utf-8")
               print("Updated LibraryDisplaySettings.swift defaults.")
           PYEOF
@@ -587,37 +540,4 @@ workflows:
             CODE_SIGNING_ALLOWED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=YES
 
-      - name: Fake-Sign with Full CarPlay Entitlements and Package IPA
-        script: |
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/Amperfy.app Payload/
-
-          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Amperfy.app/Info.plist)
-          echo "Detected Bundle ID: $BUNDLE_ID"
-
-          find Payload/Amperfy.app -type d \( -name "*.framework" -o -name "*.appex" \) -print0 | xargs -0 -I {} codesign --force --sign - "{}"
-          find Payload/Amperfy.app -type f -name "*.dylib" -print0 | xargs -0 -I {} codesign --force --sign - "{}"
-
-          cat << EOF > trollstore.entitlements
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>application-identifier</key>
-            <string>U3R6D65S8W.${BUNDLE_ID}</string>
-            <key>com.apple.developer.carplay-audio</key>
-            <true/>
-            <key>com.apple.developer.playable-content</key>
-            <true/>
-            <key>com.apple.security.application-groups</key>
-            <array>
-              <string>group.${BUNDLE_ID}</string>
-            </array>
-          </dict>
-          </plist>
-          EOF
-
-          codesign --force --sign - --entitlements trollstore.entitlements Payload/Amperfy.app
-          zip -r Amperfy-TrollStore.ipa Payload
-    artifacts:
-      - Amperfy-TrollStore.ipa
+      - name: Fake-Sign
