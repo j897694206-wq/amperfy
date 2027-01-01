@@ -115,24 +115,71 @@ workflows:
           print("Patched NowPlayingInfoCenterHandler.swift successfully.")
           PYEOF
 
-      - name: Apply Full Chinese UI Localization (Swift + Storyboards)
+      - name: Apply Full Chinese UI Localization (App + CarPlay + Settings)
         script: |
           python3 - << 'PYEOF'
           from pathlib import Path
 
-          # 1. Swift 字符串替换（覆盖音乐库、设置、按钮、菜单）
+          # 1. Swift 字符串替换（覆盖 App、CarPlay、设置子页、搜索页）
           swift_map = {
-              '"Newest Albums"': '"最新专辑"',
+              # CarPlay 顶栏与分区
+              '"Continue Playing"': '"继续播放"',
+              '"Play Random Songs"': '"随机播放歌曲"',
+              '"Play Random Cached Songs"': '"随机播放已缓存歌曲"',
+              '"Play Random Cached Albums"': '"随机播放已缓存专辑"',
+              '"Play Random Albums"': '"随机播放专辑"',
+              '"Cached Albums"': '"已缓存专辑"',
+              '"Cached Songs"': '"已缓存歌曲"',
+              '"Cached Artists"': '"已缓存歌手"',
+              '"Cached Playlists"': '"已缓存歌单"',
+              '"Cached"': '"已缓存"',
+              '"Channels"': '"频道"',
+              '"Radio"': '"电台"',
+              '"Radios"': '"电台"',
               '"Recently Played Albums"': '"最近播放专辑"',
+              '"Recently Played"': '"最近播放"',
+              '"Newest Albums"': '"最新专辑"',
+              '"Newest Songs"': '"最新歌曲"',
+              '"Newest Podcast Episodes"': '"最新播客单集"',
+              '"Newest"': '"最新"',
               '"Favorite Songs"': '"收藏歌曲"',
               '"Favorite Artists"': '"收藏歌手"',
               '"Favorite Albums"': '"收藏专辑"',
-              '"Cached Songs"': '"已缓存歌曲"',
+              '"Favorites"': '"收藏"',
+
+              # 搜索与列表按钮
+              'Search in "': '搜索 "',
+              '"Playlists, Songs and more"': '"搜索歌单、歌曲等"',
+              '"No Recent Searches"': '"暂无最近搜索"',
+              '"Recent Searches"': '"最近搜索"',
+              '"Play"': '"播放"',
+              '"Random"': '"随机播放"',
+              '"Shuffle"': '"随机播放"',
+              '"[Unknown Album]"': '"[未知专辑]"',
+              '"[Unknown Artist]"': '"[未知歌手]"',
+
+              # 设置 - 主页与显示
               '"Version"': '"版本"',
               '"Build Number"': '"构建号"',
               '"Offline Mode"': '"离线模式"',
               '"Prevent Screen Lock"': '"防止自动锁屏"',
               '"Display & Interaction"': '"显示与交互"',
+              '"Display"': '"显示"',
+              '"Theme Color"': '"主题颜色"',
+              '"Blue"': '"蓝色"',
+              '"Green"': '"绿色"',
+              '"Red"': '"红色"',
+              '"Yellow"': '"黄色"',
+              '"Orange"': '"橙色"',
+              '"Purple"': '"紫色"',
+              '"Pink"': '"粉色"',
+              '"Haptic Feedback"': '"触感反馈"',
+              '"Certain interactions provide haptic feedback. Long pressing to display the details menu will always trigger haptic feedback."': '"部分操作会触发触感反馈。长按显示详情菜单时始终会触发触感反馈。"',
+              '"Music Player Skip Buttons"': '"播放器快进/快退按钮"',
+              '"Display skip forward button and skip backward button in music player in addition to previous/next buttons."': '"在播放器中除上一曲/下一曲外，额外显示快进和快退按钮。"',
+              '"Music Player Lyrics Button"': '"播放器歌词按钮"',
+              '"Display lyrics button in music player."': '"在播放器界面显示歌词按钮。"',
+              '"Lyrics Smooth Scrolling"': '"歌词平滑滚动"',
               '"Player, Stream & Scrobble"': '"播放、串流与记录"',
               '"Swipe"': '"滑动手势"',
               '"Artwork"': '"封面图片"',
@@ -142,45 +189,51 @@ workflows:
               '"Never"': '"从不"',
               '"Always"': '"始终"',
               '"When Charging"': '"充电时"',
+
+              # 设置 - 音乐库
+              '"Podcast Episodes"': '"播客单集"',
+              '"Initial Sync"': '"初始同步"',
+              '"Completed"': '"已完成"',
+              '"Background Song Sync"': '"后台歌曲同步"',
+              '"BACKGROUND SONG SYNC"': '"后台歌曲同步"',
+              '"Progress"': '"进度"',
+              '"Auto Cache"': '"自动缓存"',
+              '"AUTO CACHE"': '"自动缓存"',
+
+              # 设置 - 服务器
+              '"URL"': '"服务器地址"',
+              '"Username"': '"用户名"',
+              '"Backend API"': '"后端接口"',
+              '"Server API Version"': '"服务器 API 版本"',
+              '"Client API Version"': '"客户端 API 版本"',
+              '"Manage Server URLs"': '"管理服务器地址"',
+              '"Update Password"': '"修改密码"',
+              '"Logout"': '"退出登录"',
+
+              # 通用词条
               '"Edit"': '"编辑"',
               '"Done"': '"完成"',
               '"Cancel"': '"取消"',
               '"No Lyrics"': '"暂无歌词"',
-              'return "Home"': 'return "首页"',
-              'return "Library"': 'return "音乐库"',
-              'return "Search"': 'return "搜索"',
-              'return "Settings"': 'return "设置"',
-              'return "Playlists"': 'return "歌单"',
-              'return "Artists"': 'return "歌手"',
-              'return "Albums"': 'return "专辑"',
-              'return "Songs"': 'return "歌曲"',
-              'return "Favorites"': 'return "收藏"',
-              'return "Genres"': 'return "流派"',
-              'return "Folders"': 'return "文件夹"',
-              'return "Podcasts"': 'return "播客"',
-              'return "Radios"': 'return "电台"',
-              'return "Downloads"': 'return "下载"',
-              'return "Directories"': 'return "目录"',
-              'return "Queue"': 'return "播放队列"',
-              'return "Lyrics"': 'return "歌词"',
-              'title = "Library"': 'title = "音乐库"',
-              'title = "Search"': 'title = "搜索"',
-              'title = "Settings"': 'title = "设置"',
-              'title = "Playlists"': 'title = "歌单"',
-              'title = "Artists"': 'title = "歌手"',
-              'title = "Albums"': 'title = "专辑"',
-              'title = "Songs"': 'title = "歌曲"',
-              'title = "Favorites"': 'title = "收藏"',
-              'title = "Home"': 'title = "首页"',
-              'title = "Queue"': 'title = "播放队列"',
-              'title = "Lyrics"': 'title = "歌词"',
-              'Text("Library")': 'Text("音乐库")',
-              'Text("Search")': 'Text("搜索")',
-              'Text("Settings")': 'Text("设置")',
+              '"Home"': '"首页"',
+              '"Library"': '"音乐库"',
+              '"Search"': '"搜索"',
+              '"Settings"': '"设置"',
+              '"Playlists"': '"歌单"',
+              '"Artists"': '"歌手"',
+              '"Albums"': '"专辑"',
+              '"Songs"': '"歌曲"',
+              '"Genres"': '"流派"',
+              '"Folders"': '"文件夹"',
+              '"Podcasts"': '"播客"',
+              '"Downloads"': '"下载"',
+              '"Directories"': '"目录"',
+              '"Queue"': '"播放队列"',
+              '"Lyrics"': '"歌词"',
               'Songs, podcasts and artworks will not be downloaded when you are offline. Searches are restricted to device only. Playlists will not be synced with the server.': '离线模式下不会下载歌曲、播客和封面。搜索仅限本地已缓存内容，歌单也不会与服务器同步。',
           }
 
-          # 2. Storyboard / XIB 界面标签替换（覆盖底栏 Tab 和导航标题）
+          # 2. Storyboard / XIB 界面标签替换
           xml_map = {
               'title="Library"': 'title="音乐库"',
               'title="Search"': 'title="搜索"',
@@ -191,7 +244,10 @@ workflows:
               'title="Artists"': 'title="歌手"',
               'title="Albums"': 'title="专辑"',
               'title="Songs"': 'title="歌曲"',
+              'title="Radios"': 'title="电台"',
               'title="Queue"': 'title="播放队列"',
+              'title="Play"': 'title="播放"',
+              'title="Random"': 'title="随机播放"',
               'text="Library"': 'text="音乐库"',
               'text="Search"': 'text="搜索"',
               'text="Settings"': 'text="设置"',
@@ -204,6 +260,8 @@ workflows:
               'text="Player, Stream &amp; Scrobble"': 'text="播放、串流与记录"',
               'text="Swipe"': 'text="滑动手势"',
               'text="Artwork"': 'text="封面图片"',
+              'text="Play"': 'text="播放"',
+              'text="Random"': 'text="随机播放"',
               'placeholder="Search"': 'placeholder="搜索"',
           }
 
@@ -233,6 +291,12 @@ workflows:
 
           print(f"Localized {swift_count} Swift files and {xml_count} Storyboard/XIB files.")
           PYEOF
+
+      - name: Set Chinese System Region in Info.plist
+        script: |
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDevelopmentRegion zh-Hans" Amperfy/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations array" Amperfy/Info.plist 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations:0 string zh-Hans" Amperfy/Info.plist 2>/dev/null || true
 
       - name: Build Amperfy App
         script: |
