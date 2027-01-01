@@ -115,15 +115,24 @@ workflows:
           print("Patched NowPlayingInfoCenterHandler.swift successfully.")
           PYEOF
 
-      - name: Patch CarPlay All Songs, Hide Podcasts/Radios, and Tap-to-Seek Lyrics
+      - name: Patch Lyrics UX, Player Lyrics Button, CarPlay All Songs & Hide Podcasts/Radios
         script: |
           python3 - << 'PYEOF'
           import re
           from pathlib import Path
 
-          # 1. 手机端点击歌词跳转进度 (LyricsView.swift)
+          # 1. LyricsView.swift: 支持自由滑动歌词（松手3秒后恢复跟随）+ 点击瞬间平滑跳转
           lyrics_path = Path("Amperfy/Screens/View/Lyrics/LyricsView.swift")
           lcode = lyrics_path.read_text(encoding="utf-8")
+
+          # 1a. 添加 userScrollPauseUntil 属性
+          l_prop_anchor = "private var scrollAnimation = true"
+          l_prop_patch = """private var scrollAnimation = true
+            private var userScrollPauseUntil: Date?"""
+          assert l_prop_anchor in lcode, "LyricsView prop anchor not found"
+          lcode = lcode.replace(l_prop_anchor, l_prop_patch, 1)
+
+          # 1b. 开启点击选中 + 平滑跳转 + 拖动暂停跟随
           l_pattern = r'public func tableView\(\s*_ tableView: UITableView,\s*shouldHighlightRowAt indexPath: IndexPath\s*\)\s*-> Bool \{\s*false\s*\}'
           l_replace = '''public func tableView(
             _ tableView: UITableView,
@@ -140,23 +149,142 @@ workflows:
             else { return }
             let targetSeconds = CMTimeGetSeconds(lyrics.line[indexPath.row].startTime)
             if targetSeconds.isFinite && targetSeconds >= 0 {
+              userScrollPauseUntil = nil
+              var rowsToUpdate = [indexPath]
+              if let oldIdx = lastIndex, oldIdx != indexPath.row,
+                 let oldModel = lyricModels.object(at: oldIdx) {
+                oldModel.isActiveLine = false
+                rowsToUpdate.append(IndexPath(row: oldIdx, section: 0))
+              }
+              lastIndex = indexPath.row
+              lyricModels.object(at: indexPath.row)?.isActiveLine = true
+              reconfigureRows(at: rowsToUpdate)
+              scrollToRow(at: indexPath, at: .middle, animated: true)
               (UIApplication.shared.delegate as? AppDelegate)?.player.seek(toSecond: targetSeconds)
             }
+          }
+
+          public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            userScrollPauseUntil = Date.distantFuture
+          }
+
+          public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate {
+              userScrollPauseUntil = Date().addingTimeInterval(3.0)
+            }
+          }
+
+          public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            userScrollPauseUntil = Date().addingTimeInterval(3.0)
           }'''
           lcode, n = re.subn(l_pattern, l_replace, lcode, count=1)
-          assert n == 1, "LyricsView pattern not found"
-          lyrics_path.write_text(lcode, encoding="utf-8")
-          print("Patched LyricsView.swift for tap-to-seek.")
+          assert n == 1, "LyricsView shouldHighlight pattern not found"
 
-          # 2. CarPlay 新增全部歌曲 + 移除播客标签和电台分区 (CarPlaySceneDelegate.swift)
+          # 1c. 修改 scroll(toTime:) 避免在用户滑动期间强行拉回，且仅在切行或恢复跟随时滚动
+          l_scroll_pattern = r'scrollToRow\(\s*at: IndexPath\(row: indexOfCurrentLine, section: 0\),\s*at: \.middle,\s*animated: scrollAnimation\s*\)'
+          l_scroll_replace = '''let isUserScrolling = isDragging || isDecelerating || (userScrollPauseUntil.map { Date() < $0 } ?? false)
+            if !isUserScrolling {
+              let justResumed = userScrollPauseUntil != nil
+              userScrollPauseUntil = nil
+              if prevIndex != indexOfCurrentLine || justResumed {
+                scrollToRow(
+                  at: IndexPath(row: indexOfCurrentLine, section: 0),
+                  at: .middle,
+                  animated: scrollAnimation
+                )
+              }
+            }'''
+          lcode, n = re.subn(l_scroll_pattern, l_scroll_replace, lcode, count=1)
+          assert n == 1, "LyricsView scrollToRow pattern not found"
+
+          lyrics_path.write_text(lcode, encoding="utf-8")
+          print("Patched LyricsView.swift successfully.")
+
+          # 2. PlayerControlView.swift: 播放器底栏最左侧添加 Apple Music 同款气泡歌词按钮
+          pcv_path = Path("Amperfy/Screens/Player/PlayerControlView.swift")
+          pcode = pcv_path.read_text(encoding="utf-8")
+
+          pcv_prop_anchor = "weak var optionsButton: UIButton!"
+          pcv_prop_patch = """weak var optionsButton: UIButton!
+
+            private lazy var lyricsToggleButton: UIButton = {
+              let btn = UIButton(type: .system)
+              btn.addTarget(self, action: #selector(lyricsTogglePressed), for: .touchUpInside)
+              return btn
+            }()"""
+          assert pcv_prop_anchor in pcode, "PlayerControlView prop anchor not found"
+          pcode = pcode.replace(pcv_prop_anchor, pcv_prop_patch, 1)
+
+          pcv_prep_anchor = "optionsButton.imageView?.tintColor = .label"
+          pcv_prep_patch = """optionsButton.imageView?.tintColor = .label
+              if lyricsToggleButton.superview == nil {
+                optionsStackView.insertArrangedSubview(lyricsToggleButton, at: 0)
+              }"""
+          assert pcv_prep_anchor in pcode, "PlayerControlView prepare anchor not found"
+          pcode = pcode.replace(pcv_prep_anchor, pcv_prep_patch, 1)
+
+          pcv_disp_anchor = """  @IBAction
+            func displayPlaylistPressed() {
+              rootView?.switchDisplayStyleOptionPersistent()
+              refreshDisplayPlaylistButton()
+              refreshPlayerOptions()
+            }"""
+          pcv_disp_patch = """  @IBAction
+            func displayPlaylistPressed() {
+              rootView?.switchDisplayStyleOptionPersistent()
+              refreshDisplayPlaylistButton()
+              refreshLyricsToggleButton()
+              refreshPlayerOptions()
+            }
+
+            @objc
+            func lyricsTogglePressed() {
+              if appDelegate.storage.settings.playerDisplayStyle != .large {
+                if !appDelegate.storage.settings.isPlayerLyricsDisplayed {
+                  appDelegate.storage.settings.isPlayerLyricsDisplayed = true
+                  rootView?.largeCurrentlyPlayingView?.initializeLyrics()
+                }
+                displayPlaylistPressed()
+              } else {
+                appDelegate.storage.settings.isPlayerLyricsDisplayed.toggle()
+                rootView?.largeCurrentlyPlayingView?.initializeLyrics()
+              }
+              refreshLyricsToggleButton()
+              refreshPlayerOptions()
+            }"""
+          assert pcv_disp_anchor in pcode, "PlayerControlView displayPlaylistPressed anchor not found"
+          pcode = pcode.replace(pcv_disp_anchor, pcv_disp_patch, 1)
+
+          pcv_ref_anchor = "refreshDisplayPlaylistButton()\n    refreshPlayerModeChangeButton()"
+          pcv_ref_patch = "refreshDisplayPlaylistButton()\n    refreshLyricsToggleButton()\n    refreshPlayerModeChangeButton()"
+          assert pcv_ref_anchor in pcode, "PlayerControlView refreshPlayer anchor not found"
+          pcode = pcode.replace(pcv_ref_anchor, pcv_ref_patch, 1)
+
+          pcv_btn_anchor = "  func refreshPlayerModeChangeButton() {"
+          pcv_btn_patch = """  func refreshLyricsToggleButton() {
+              let isSelected = appDelegate.storage.settings.isPlayerLyricsDisplayed &&
+                appDelegate.storage.settings.playerDisplayStyle == .large
+              var config = UIButton.Configuration.player(isSelected: isSelected)
+              config.image = UIImage(systemName: isSelected ? "quote.bubble.fill" : "quote.bubble")
+              lyricsToggleButton.isSelected = isSelected
+              lyricsToggleButton.configuration = config
+              lyricsToggleButton.isHidden = false
+            }
+
+            func refreshPlayerModeChangeButton() {"""
+          assert pcv_btn_anchor in pcode, "PlayerControlView refreshPlayerModeChangeButton anchor not found"
+          pcode = pcode.replace(pcv_btn_anchor, pcv_btn_patch, 1)
+
+          pcv_path.write_text(pcode, encoding="utf-8")
+          print("Patched PlayerControlView.swift successfully.")
+
+          # 3. CarPlay 新增全部歌曲 + 移除播客标签和电台分区 (CarPlaySceneDelegate.swift)
           cp_path = next(Path("Amperfy").rglob("CarPlaySceneDelegate.swift"))
           ccode = cp_path.read_text(encoding="utf-8")
 
-          # 2a. 移除顶栏 podcastTab
           ccode, n = re.subn(r'\n[ \t]*podcastTab,', '', ccode, count=1)
           assert n == 1, "CarPlay podcastTab not found"
 
-          # 2b. 移除 Radio 分区
           ccode, n = re.subn(
               r'appDelegate\.storage\.settings\.libraryDisplaySettings\.isVisible\(libraryType:\s*\.radios\)\s*\?[\s\S]*?:\s*nil,',
               '',
@@ -165,7 +293,6 @@ workflows:
           )
           assert n == 1, "CarPlay radio section not found"
 
-          # 2c. 在 Songs 分区加入「全部歌曲」
           songs_anchor = 'createPlayRandomSongsItem(onlyCached: false),'
           songs_patch = '''createPlayRandomSongsItem(onlyCached: false),
                 createLibraryItem(
@@ -176,7 +303,6 @@ workflows:
           assert songs_anchor in ccode, "CarPlay songs_anchor not found"
           ccode = ccode.replace(songs_anchor, songs_patch, 1)
 
-          # 2d. 声明 songsAllSection
           sec_anchor = 'lazy var songsFavoriteSection = {'
           sec_patch = '''lazy var songsAllSection = {
             let template = CPListTemplate(title: "全部歌曲", sections: [
@@ -189,7 +315,6 @@ workflows:
           assert sec_anchor in ccode, "CarPlay sec_anchor not found"
           ccode = ccode.replace(sec_anchor, sec_patch, 1)
 
-          # 2e. 声明 songsAllFetchController 并在断开时释放
           assert 'var songsFavoritesFetchController: SongsFetchedResultsController?' in ccode
           ccode = ccode.replace(
               'var songsFavoritesFetchController: SongsFetchedResultsController?',
@@ -202,7 +327,6 @@ workflows:
               1
           )
 
-          # 2f. 精准在 controllerDidChangeContent 里监听 songsAllFetchController
           did_change_pattern = r'if templates\.contains\(songsFavoriteSection\),\s*let songsFavoritesFetchController = songsFavoritesFetchController,\s*controller == songsFavoritesFetchController\.fetchResultsController \{'
           did_change_replace = '''if templates.contains(songsAllSection),
                let songsAllFetchController = songsAllFetchController,
@@ -218,7 +342,6 @@ workflows:
           ccode, n = re.subn(did_change_pattern, did_change_replace, ccode, count=1)
           assert n == 1, "CarPlay did_change_pattern not found"
 
-          # 2g. templateWillAppear 加载 songsAllSection
           appear_anchor = '} else if aTemplate == songsFavoriteSection {'
           appear_patch = '''} else if aTemplate == songsAllSection {
                 if songsAllFetchController == nil { createSongsAllFetchController() }
@@ -233,7 +356,7 @@ workflows:
           cp_path.write_text(ccode, encoding="utf-8")
           print("Patched CarPlaySceneDelegate.swift successfully.")
 
-          # 3. CarPlayFetchControllerExtension.swift 新增 createSongsAllFetchController
+          # 4. CarPlayFetchControllerExtension.swift 新增 createSongsAllFetchController
           fc_path = next(Path("Amperfy").rglob("CarPlayFetchControllerExtension.swift"))
           fcode = fc_path.read_text(encoding="utf-8")
           fc_anchor = 'func createSongsFavoritesFetchController() {'
@@ -256,7 +379,7 @@ workflows:
           fc_path.write_text(fcode.replace(fc_anchor, fc_patch, 1), encoding="utf-8")
           print("Patched CarPlayFetchControllerExtension.swift successfully.")
 
-          # 4. 手机端默认音乐库隐藏播客和电台
+          # 5. 手机端默认音乐库隐藏播客和电台
           lds_path = Path("AmperfyKit/Storage/LibraryDisplaySettings.swift")
           if lds_path.exists():
               ldscode = lds_path.read_text(encoding="utf-8")
@@ -280,6 +403,8 @@ workflows:
               '"Playback Rate"': '"播放速度"',
               '"Sleep Timer"': '"定时关闭"',
               '"Clear Player"': '"清空播放器"',
+              '"Clear User Queue"': '"清空用户队列"',
+              '"Scroll to currently playing"': '"定位到当前播放"',
               '"Delete Cache"': '"删除缓存"',
               '"Add to Playlist"': '"添加到歌单"',
               '"Rating: Not rated"': '"评分：未评分"',
@@ -288,6 +413,7 @@ workflows:
               '"Unmark favorite"': '"取消收藏"',
               '"Mark favorite"': '"收藏"',
               '"Show Lyrics"': '"显示歌词"',
+              '"Hide Lyrics"': '"隐藏歌词"',
               '"Show Artist"': '"查看歌手"',
               '"Show Album"': '"查看专辑"',
 
