@@ -115,13 +115,13 @@ workflows:
           print("Patched NowPlayingInfoCenterHandler.swift successfully.")
           PYEOF
 
-      - name: Apply Full Chinese UI Localization (App + CarPlay + Menus + All Settings)
+      - name: Apply Safe Chinese UI Localization
         script: |
           python3 - << 'PYEOF'
           from pathlib import Path
 
-          # 1. Swift 字符串替换
-          swift_map = {
+          # 1. 仅作用于 Amperfy 界面层和 LibraryDisplaySettings.swift
+          ui_map = {
               # 播放器选项菜单 & 歌曲操作菜单
               '"Player Options"': '"播放器选项"',
               '"Player Info"': '"播放器信息"',
@@ -184,13 +184,6 @@ workflows:
               '"Display & Interaction"': '"显示与交互"',
               '"Display"': '"显示"',
               '"Theme Color"': '"主题颜色"',
-              '"Blue"': '"蓝色"',
-              '"Green"': '"绿色"',
-              '"Red"': '"红色"',
-              '"Yellow"': '"黄色"',
-              '"Orange"': '"橙色"',
-              '"Purple"': '"紫色"',
-              '"Pink"': '"粉色"',
               '"Haptic Feedback"': '"触感反馈"',
               '"Certain interactions provide haptic feedback. Long pressing to display the details menu will always trigger haptic feedback."': '"部分操作会触发触感反馈。长按显示详情菜单时始终会触发触感反馈。"',
               '"Music Player Skip Buttons"': '"播放器快进/快退按钮"',
@@ -228,8 +221,6 @@ workflows:
               '"Progress"': '"进度"',
               '"Auto Cache"': '"自动缓存"',
               '"AUTO CACHE"': '"自动缓存"',
-              '"Cache"': '"缓存"',
-              '"CACHE"': '"缓存"',
               '"Cached Podcast Episodes"': '"已缓存播客单集"',
               '"Complete Cache Size"': '"总缓存大小"',
               '"Cache Size Limit"': '"缓存大小上限"',
@@ -253,20 +244,12 @@ workflows:
               '"Select a transcoding format for streaming. Transcoding is recommended for better compatibility."': '"选择串流转码格式。建议开启转码以获得更好的兼容性。"',
               '"Cache Format (Transcoding)"': '"缓存格式（转码）"',
               '"Select a transcoding format for cached songs. Changes will not apply to already downloaded songs; clear cache and redownload if needed. For \'raw\', Amperfy uses the Subsonic API\'s \'download\' action, which skips transcoding. Other formats use the \'stream\' action, which requires proper server configuration for transcoding."': '"选择缓存歌曲的转码格式。更改不会应用于已下载的歌曲；如需生效请清除缓存并重新下载。选择 raw 将跳过转码直接下载原文件，其他格式需要服务器支持转码。"',
-              '"mp3 (default)"': '"mp3（默认）"',
 
               # 设置 - 滑动手势
               '"Leading"': '"右滑操作"',
               '"LEADING"': '"右滑操作"',
               '"Trailing"': '"左滑操作"',
               '"TRAILING"': '"左滑操作"',
-              '"Append to Context Queue"': '"添加到当前队列末尾"',
-              '"Insert in Context Queue"': '"插入到当前队列下一首"',
-              '"Append to User Queue"': '"添加到用户队列末尾"',
-              '"Insert in User Queue"': '"插入到用户队列下一首"',
-              '"Append to Podcast Queue"': '"添加到播客队列末尾"',
-              '"Insert in Podcast Queue"': '"插入到播客队列下一首"',
-              '"Download"': '"下载"',
 
               # 设置 - 封面图片
               '"Artworks"': '"封面总数"',
@@ -278,8 +261,6 @@ workflows:
               '"Artwork Display Settings"': '"封面显示设置"',
 
               # 设置 - 服务器
-              '"URL"': '"服务器地址"',
-              '"Username"': '"用户名"',
               '"Backend API"': '"后端接口"',
               '"Server API Version"': '"服务器 API 版本"',
               '"Client API Version"': '"客户端 API 版本"',
@@ -310,7 +291,19 @@ workflows:
               'Songs, podcasts and artworks will not be downloaded when you are offline. Searches are restricted to device only. Playlists will not be synced with the server.': '离线模式下不会下载歌曲、播客和封面。搜索仅限本地已缓存内容，歌单也不会与服务器同步。',
           }
 
-          # 2. Storyboard / XIB 界面标签替换
+          # 2. 仅作用于 AmperfyKit/Storage 的安全长短语（绝不碰单词和数据库字段）
+          safe_kit_phrases = {
+              '"Append to Context Queue"': '"添加到当前队列末尾"',
+              '"Insert in Context Queue"': '"插入到当前队列下一首"',
+              '"Append to User Queue"': '"添加到用户队列末尾"',
+              '"Insert in User Queue"': '"插入到用户队列下一首"',
+              '"Append to Podcast Queue"': '"添加到播客队列末尾"',
+              '"Insert in Podcast Queue"': '"插入到播客队列下一首"',
+              '"No Limit (default)"': '"无限制（默认）"',
+              '"mp3 (default)"': '"mp3（默认）"',
+          }
+
+          # 3. Storyboard / XIB 界面标签替换
           xml_map = {
               'title="Library"': 'title="音乐库"',
               'title="Search"': 'title="搜索"',
@@ -342,18 +335,28 @@ workflows:
               'placeholder="Search"': 'placeholder="搜索"',
           }
 
-          swift_count = 0
-          for root in ["Amperfy", "AmperfyKit/Storage"]:
+          ui_count = 0
+          for root in ["Amperfy", "AmperfyKit/Storage/LibraryDisplaySettings.swift"]:
               p = Path(root)
               files = [p] if p.is_file() else list(p.rglob("*.swift"))
               for f in files:
                   text = f.read_text(encoding="utf-8", errors="ignore")
                   new_text = text
-                  for k, v in swift_map.items():
+                  for k, v in ui_map.items():
                       new_text = new_text.replace(k, v)
                   if new_text != text:
                       f.write_text(new_text, encoding="utf-8")
-                      swift_count += 1
+                      ui_count += 1
+
+          kit_count = 0
+          for f in Path("AmperfyKit/Storage").rglob("*.swift"):
+              text = f.read_text(encoding="utf-8", errors="ignore")
+              new_text = text
+              for k, v in safe_kit_phrases.items():
+                  new_text = new_text.replace(k, v)
+              if new_text != text:
+                  f.write_text(new_text, encoding="utf-8")
+                  kit_count += 1
 
           xml_count = 0
           for ext in ("*.storyboard", "*.xib"):
@@ -366,7 +369,7 @@ workflows:
                       f.write_text(new_text, encoding="utf-8")
                       xml_count += 1
 
-          print(f"Localized {swift_count} Swift files and {xml_count} Storyboard/XIB files.")
+          print(f"Localized {ui_count} UI Swift files, {kit_count} Storage phrase files, and {xml_count} Storyboard/XIB files.")
           PYEOF
 
       - name: Set Chinese System Region in Info.plist
