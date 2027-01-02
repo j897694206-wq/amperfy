@@ -115,7 +115,7 @@ workflows:
           print("Patched NowPlayingInfoCenterHandler.swift successfully.")
           PYEOF
 
-      - name: Patch Lyrics UX, Player Lyrics Button, CarPlay All Songs & Hide Podcasts/Radios
+      - name: Patch Lyrics UX, Player Lyrics Button, Footer Summary, CarPlay & Hide Podcasts/Radios
         script: |
           python3 - << 'PYEOF'
           import re
@@ -125,14 +125,12 @@ workflows:
           lyrics_path = Path("Amperfy/Screens/View/Lyrics/LyricsView.swift")
           lcode = lyrics_path.read_text(encoding="utf-8")
 
-          # 1a. 添加 userScrollPauseUntil 属性
           l_prop_anchor = "private var scrollAnimation = true"
           l_prop_patch = """private var scrollAnimation = true
             private var userScrollPauseUntil: Date?"""
           assert l_prop_anchor in lcode, "LyricsView prop anchor not found"
           lcode = lcode.replace(l_prop_anchor, l_prop_patch, 1)
 
-          # 1b. 开启点击选中 + 平滑跳转 + 拖动暂停跟随
           l_pattern = r'public func tableView\(\s*_ tableView: UITableView,\s*shouldHighlightRowAt indexPath: IndexPath\s*\)\s*-> Bool \{\s*false\s*\}'
           l_replace = '''public func tableView(
             _ tableView: UITableView,
@@ -180,7 +178,6 @@ workflows:
           lcode, n = re.subn(l_pattern, l_replace, lcode, count=1)
           assert n == 1, "LyricsView shouldHighlight pattern not found"
 
-          # 1c. 修改 scroll(toTime:) 避免在用户滑动期间强行拉回，且仅在切行或恢复跟随时滚动
           l_scroll_pattern = r'scrollToRow\(\s*at: IndexPath\(row: indexOfCurrentLine, section: 0\),\s*at: \.middle,\s*animated: scrollAnimation\s*\)'
           l_scroll_replace = '''let isUserScrolling = isDragging || isDecelerating || (userScrollPauseUntil.map { Date() < $0 } ?? false)
             if !isUserScrolling {
@@ -278,7 +275,111 @@ workflows:
           pcv_path.write_text(pcode, encoding="utf-8")
           print("Patched PlayerControlView.swift successfully.")
 
-          # 3. CarPlay 新增全部歌曲 + 移除播客标签和电台分区 (CarPlaySceneDelegate.swift)
+          # 3. SongsVC.swift: 列表底部显示「X首歌曲，Y分钟」
+          songs_vc_path = Path("Amperfy/Screens/ViewController/SongsVC.swift")
+          scode = songs_vc_path.read_text(encoding="utf-8")
+
+          assert "    updateRightBarButtonItems()\n" in scode, "SongsVC updateRightBarButtonItems anchor not found"
+          scode = scode.replace(
+              "    updateRightBarButtonItems()\n",
+              "    updateRightBarButtonItems()\n    updateFooterSummary()\n"
+          )
+
+          s_search_anchor = "      fetchedResultsController.showAllResults()\n    }\n    tableView.reloadData()"
+          s_search_patch = s_search_anchor + "\n    updateFooterSummary()"
+          assert s_search_anchor in scode, "SongsVC search anchor not found"
+          scode = scode.replace(s_search_anchor, s_search_patch, 1)
+
+          songs_footer_method = """
+            private func updateFooterSummary() {
+              let objects = fetchedResultsController?.fetchedObjects ?? []
+              let count = objects.count
+              if count == 0 {
+                tableView.tableFooterView = nil
+                return
+              }
+              let totalSeconds = objects.reduce(0) { $0 + Song(managedObject: $1).duration }
+              let totalMinutes = totalSeconds > 0 ? max(1, Int(round(Double(totalSeconds) / 60.0))) : 0
+              let durationText: String
+              if totalMinutes >= 60 {
+                let hours = totalMinutes / 60
+                let mins = totalMinutes % 60
+                durationText = mins > 0 ? "\\(hours)小时\\(mins)分钟" : "\\(hours)小时"
+              } else {
+                durationText = "\\(totalMinutes)分钟"
+              }
+              let footer = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56))
+              let label = UILabel(frame: CGRect(x: 16, y: 12, width: max(200, tableView.bounds.width - 32), height: 24))
+              label.autoresizingMask = [.flexibleWidth]
+              label.font = UIFont.systemFont(ofSize: 15)
+              label.textColor = .secondaryLabel
+              label.text = "\\(count)首歌曲，\\(durationText)"
+              footer.addSubview(label)
+              tableView.tableFooterView = footer
+            }
+          }
+          """
+          last_brace = scode.rfind("}")
+          assert last_brace != -1
+          scode = scode[:last_brace] + songs_footer_method
+          songs_vc_path.write_text(scode, encoding="utf-8")
+          print("Patched SongsVC.swift footer summary successfully.")
+
+          # 4. PlaylistDetailVC.swift: 歌单底部显示「X首歌曲，Y分钟」
+          pl_vc_path = Path("Amperfy/Screens/ViewController/PlaylistDetailVC.swift")
+          plcode = pl_vc_path.read_text(encoding="utf-8")
+
+          pl_snap_anchor = "snapshotDidChange = detailOperationsView?.refresh"
+          pl_snap_patch = """snapshotDidChange = { [weak self] in
+                self?.detailOperationsView?.refresh()
+                self?.updateFooterSummary()
+              }
+              updateFooterSummary()"""
+          assert pl_snap_anchor in plcode, "PlaylistDetailVC snapshotDidChange anchor not found"
+          plcode = plcode.replace(pl_snap_anchor, pl_snap_patch, 1)
+
+          plcode = plcode.replace(
+              "self.detailOperationsView?.refresh()",
+              "self.detailOperationsView?.refresh(); self.updateFooterSummary()"
+          )
+
+          pl_footer_method = """
+            private func updateFooterSummary() {
+              let songs = fetchedResultsController?
+                .getContextSongs(onlyCachedSongs: appDelegate.storage.settings.isOfflineMode) ?? []
+              let count = songs.count
+              if count == 0 {
+                tableView.tableFooterView = nil
+                return
+              }
+              let totalSeconds = songs.reduce(0) { $0 + $1.duration }
+              let totalMinutes = totalSeconds > 0 ? max(1, Int(round(Double(totalSeconds) / 60.0))) : 0
+              let durationText: String
+              if totalMinutes >= 60 {
+                let hours = totalMinutes / 60
+                let mins = totalMinutes % 60
+                durationText = mins > 0 ? "\\(hours)小时\\(mins)分钟" : "\\(hours)小时"
+              } else {
+                durationText = "\\(totalMinutes)分钟"
+              }
+              let footer = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56))
+              let label = UILabel(frame: CGRect(x: 16, y: 12, width: max(200, tableView.bounds.width - 32), height: 24))
+              label.autoresizingMask = [.flexibleWidth]
+              label.font = UIFont.systemFont(ofSize: 15)
+              label.textColor = .secondaryLabel
+              label.text = "\\(count)首歌曲，\\(durationText)"
+              footer.addSubview(label)
+              tableView.tableFooterView = footer
+            }
+          }
+          """
+          pl_last_brace = plcode.rfind("}")
+          assert pl_last_brace != -1
+          plcode = plcode[:pl_last_brace] + pl_footer_method
+          pl_vc_path.write_text(plcode, encoding="utf-8")
+          print("Patched PlaylistDetailVC.swift footer summary successfully.")
+
+          # 5. CarPlay 新增全部歌曲 + 移除播客标签和电台分区 (CarPlaySceneDelegate.swift)
           cp_path = next(Path("Amperfy").rglob("CarPlaySceneDelegate.swift"))
           ccode = cp_path.read_text(encoding="utf-8")
 
@@ -356,7 +457,7 @@ workflows:
           cp_path.write_text(ccode, encoding="utf-8")
           print("Patched CarPlaySceneDelegate.swift successfully.")
 
-          # 4. CarPlayFetchControllerExtension.swift 新增 createSongsAllFetchController
+          # 6. CarPlayFetchControllerExtension.swift 新增 createSongsAllFetchController
           fc_path = next(Path("Amperfy").rglob("CarPlayFetchControllerExtension.swift"))
           fcode = fc_path.read_text(encoding="utf-8")
           fc_anchor = 'func createSongsFavoritesFetchController() {'
@@ -379,7 +480,7 @@ workflows:
           fc_path.write_text(fcode.replace(fc_anchor, fc_patch, 1), encoding="utf-8")
           print("Patched CarPlayFetchControllerExtension.swift successfully.")
 
-          # 5. 手机端默认音乐库隐藏播客和电台
+          # 7. 手机端默认音乐库隐藏播客和电台
           lds_path = Path("AmperfyKit/Storage/LibraryDisplaySettings.swift")
           if lds_path.exists():
               ldscode = lds_path.read_text(encoding="utf-8")
